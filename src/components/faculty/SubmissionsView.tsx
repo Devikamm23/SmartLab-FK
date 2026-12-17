@@ -1,0 +1,471 @@
+import React, { useState, useEffect } from 'react';
+import Editor from '@monaco-editor/react';
+import { Assignment, Submission } from '../../types.ts';
+import { api } from '../../services/api.ts';
+import { 
+  CheckCheck, 
+  Clock, 
+  Award, 
+  FileCode2, 
+  CheckCircle2, 
+  AlertCircle, 
+  Terminal, 
+  Cpu, 
+  User as UserIcon,
+  X,
+  Send
+} from 'lucide-react';
+
+interface SubmissionsViewProps {
+  assignments: Assignment[];
+}
+
+export const SubmissionsView: React.FC<SubmissionsViewProps> = ({ assignments }) => {
+  const [selectedAssignId, setSelectedAssignId] = useState<string>(assignments[0]?.id || '');
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [inspectSubmission, setInspectSubmission] = useState<Submission | null>(null);
+
+  // Evaluation Form State
+  const [marks, setMarks] = useState<number>(20);
+  const [recordMarks, setRecordMarks] = useState<string>('');
+  const [feedback, setFeedback] = useState<string>('');
+  const [isEvaluating, setIsEvaluating] = useState<boolean>(false);
+  const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const loadSubmissions = async (assignId: string) => {
+    if (!assignId) return;
+    setIsLoading(true);
+    try {
+      const res = await api.getAssignmentSubmissions(assignId);
+      setSubmissions(res.submissions || []);
+    } catch (err) {
+      console.error('Failed to load submissions:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (assignments.length === 0) {
+      setSelectedAssignId('');
+      setSubmissions([]);
+      return;
+    }
+    if (!selectedAssignId || !assignments.some(a => a.id === selectedAssignId)) {
+      setSelectedAssignId(assignments[0].id);
+    }
+  }, [assignments, selectedAssignId]);
+
+  useEffect(() => {
+    if (selectedAssignId) {
+      loadSubmissions(selectedAssignId);
+    } else {
+      setSubmissions([]);
+    }
+  }, [selectedAssignId]);
+
+  const activeAssignment = assignments.find(a => a.id === selectedAssignId);
+  const journalMaxMarks = activeAssignment?.journal_weight ?? 15;
+
+  const handleOpenEvaluation = async (sub: Submission) => {
+    setInspectSubmission(sub);
+    const maxAllowed = activeAssignment?.max_marks || 20;
+    const suggestedMarks =
+      sub.marks_obtained !== null && sub.marks_obtained !== undefined
+        ? sub.marks_obtained
+        : sub.code_verdict === 'Wrong'
+        ? 0
+        : sub.code_verdict === 'Partial'
+        ? Math.round((maxAllowed * ((sub.suitability_score ?? 40) / 100)) * 2) / 2
+        : maxAllowed;
+    setMarks(suggestedMarks);
+    setRecordMarks('');
+    setFeedback(sub.feedback || '');
+    setFeedbackMsg(null);
+    if (selectedAssignId) {
+      try {
+        const res = await api.getFacultyRecordMarks(selectedAssignId);
+        const match = res.students?.find((s) => s.usn === sub.student_usn);
+        if (match && match.hasUploadedRecord) {
+          setRecordMarks(String(match.recordMarks));
+        }
+      } catch {}
+    }
+  };
+
+  const handleSubmitEvaluation = async () => {
+    if (!inspectSubmission) return;
+    setIsEvaluating(true);
+    setFeedbackMsg(null);
+
+    try {
+      await api.evaluateSubmission(inspectSubmission.id, marks, feedback);
+      if (recordMarks.trim() !== '' && selectedAssignId) {
+        const numRec = Number(recordMarks);
+        if (!Number.isFinite(numRec) || numRec < 0 || numRec > journalMaxMarks) {
+          setFeedbackMsg({ type: 'error', text: `Lab journal marks must be between 0 and ${journalMaxMarks}.` });
+          setIsEvaluating(false);
+          return;
+        }
+        await api.saveFacultyRecordMarks({
+          assignmentId: selectedAssignId,
+          studentUsn: inspectSubmission.student_usn,
+          marks: numRec,
+          remarks: feedback
+        });
+      }
+      setFeedbackMsg({ type: 'success', text: 'Evaluation and lab journal marks saved successfully!' });
+      
+      // Update local state
+      setSubmissions(prev => prev.map(s => s.id === inspectSubmission.id ? {
+        ...s,
+        status: 'Evaluated',
+        marks_obtained: marks,
+        feedback: feedback
+      } : s));
+
+      setTimeout(() => {
+        setInspectSubmission(null);
+        setFeedbackMsg(null);
+      }, 1200);
+    } catch (err: any) {
+      setFeedbackMsg({ type: 'error', text: err.message || 'Evaluation failed' });
+    } finally {
+      setIsEvaluating(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      
+      {/* Header & Assignment Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <CheckCheck className="w-5 h-5 text-emerald-600" />
+            Code Submissions & Faculty Evaluation
+          </h2>
+          <p className="text-xs text-slate-500">
+            Inspect student program implementations, compilation counts, test outputs, and record evaluation marks.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-slate-500 font-medium">Select Lab:</span>
+          <select
+            value={selectedAssignId}
+            onChange={(e) => setSelectedAssignId(e.target.value)}
+            className="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-medium cursor-pointer"
+          >
+            {assignments.length === 0 ? (
+              <option value="">No lab programs assigned yet</option>
+            ) : (
+              assignments.map(a => (
+                <option key={a.id} value={a.id}>
+                  Lab {a.lab_number}: {a.title} ({a.branch} Sem {a.semester})
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+      </div>
+
+      {/* Submissions Table */}
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xl">
+        <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+              Student Submissions ({submissions.length})
+            </span>
+            {activeAssignment && (
+              <span className="text-xs text-slate-500 font-mono">
+                • Max Marks: {activeAssignment.max_marks}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {isLoading ? (
+          <div className="p-12 text-center text-slate-500 text-xs">
+            Loading student submissions...
+          </div>
+        ) : submissions.length === 0 ? (
+          <div className="p-12 text-center text-slate-500 text-xs space-y-2">
+            <FileCode2 className="w-8 h-8 mx-auto text-slate-500" />
+            <p>No submissions received yet for this laboratory assignment.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-700">
+              <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 font-mono border-b border-slate-200">
+                <tr>
+                  <th className="py-3 px-4">Student Name</th>
+                  <th className="py-3 px-4">USN</th>
+                  <th className="py-3 px-4">Language</th>
+                  <th className="py-3 px-4">Submitted At</th>
+                  <th className="py-3 px-4">Compilations</th>
+                  <th className="py-3 px-4">Auto Check</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Marks</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {submissions.map((sub) => (
+                  <tr key={sub.id} className="hover:bg-slate-100 transition">
+                    <td className="py-3.5 px-4 font-semibold text-slate-900">
+                      {sub.student_name}
+                    </td>
+                    <td className="py-3.5 px-4 font-mono font-bold text-blue-600">
+                      {sub.student_usn}
+                    </td>
+                    <td className="py-3.5 px-4 font-mono text-slate-700">
+                      {sub.language}
+                    </td>
+                    <td className="py-3.5 px-4 text-slate-500">
+                      {new Date(sub.submitted_at).toLocaleString()}
+                    </td>
+                    <td className="py-3.5 px-4 font-mono">
+                      <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 text-[11px] font-bold">
+                        {sub.compilation_count} Runs
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4" title={sub.validation_reason || ''}>
+                      {sub.code_verdict && sub.code_verdict !== 'Pending' ? (
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                          sub.code_verdict === 'Correct'
+                            ? 'bg-emerald-100 text-emerald-700 border border-emerald-200'
+                            : sub.code_verdict === 'Partial'
+                            ? 'bg-amber-100 text-amber-700 border border-amber-200'
+                            : 'bg-rose-100 text-rose-700 border border-rose-300'
+                        }`}>
+                          {sub.code_verdict} ({sub.suitability_score ?? 0}%)
+                        </span>
+                      ) : (
+                        <span className="text-slate-500 text-[11px] italic">Pending</span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                        sub.status === 'Evaluated'
+                          ? 'bg-emerald-100 text-emerald-700 border border-emerald-200'
+                          : sub.status === 'Submitted'
+                          ? 'bg-blue-100 text-blue-700 border border-blue-200'
+                          : 'bg-rose-100 text-rose-700 border border-rose-200'
+                      }`}>
+                        {sub.status}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 font-mono font-bold">
+                      {sub.marks_obtained !== null && sub.marks_obtained !== undefined ? (
+                        <span className="text-emerald-700">
+                          {sub.marks_obtained} / {activeAssignment?.max_marks || 20}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500 italic">Unevaluated</span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 text-right">
+                      <button
+                        onClick={() => handleOpenEvaluation(sub)}
+                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition cursor-pointer shadow-sm"
+                      >
+                        {sub.status === 'Evaluated' ? 'Review & Edit' : 'Evaluate Code'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Code Evaluation Modal */}
+      {inspectSubmission && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-md">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl flex flex-col max-h-[94vh]">
+            
+            {/* Modal Header */}
+            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <span>Evaluating: {inspectSubmission.student_name}</span>
+                  <span className="font-mono text-blue-600 text-xs px-2 py-0.5 rounded bg-blue-100 border border-blue-200">
+                    {inspectSubmission.student_usn}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {activeAssignment?.title} • Language: {inspectSubmission.language}
+                </p>
+              </div>
+
+              <button
+                onClick={() => setInspectSubmission(null)}
+                className="text-slate-500 hover:text-slate-900 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Content */}
+            <div className="p-6 overflow-y-auto space-y-4 flex-1">
+              
+              {feedbackMsg && (
+                <div className={`p-3 rounded-xl text-xs flex items-center gap-2 ${
+                  feedbackMsg.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-rose-50 text-rose-700 border border-rose-200'
+                }`}>
+                  {feedbackMsg.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+                  <span>{feedbackMsg.text}</span>
+                </div>
+              )}
+
+              {/* Student Metadata Strip */}
+              <div className="grid grid-cols-3 gap-3 text-xs bg-slate-50 border border-slate-200 p-3 rounded-xl font-mono">
+                <div>
+                  <span className="text-slate-500 block text-[11px]">Submitted Timestamp:</span>
+                  <span className="text-slate-700">{new Date(inspectSubmission.submitted_at).toLocaleString()}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[11px]">Actual Compilation Count:</span>
+                  <span className="text-blue-600 font-bold">{inspectSubmission.compilation_count} Runs</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[11px]">Evaluation Status:</span>
+                  <span className="text-emerald-600 font-bold">{inspectSubmission.status}</span>
+                </div>
+              </div>
+
+              {/* Automated Correctness & Suitability Check Banner */}
+              {inspectSubmission.code_verdict && inspectSubmission.code_verdict !== 'Pending' && (
+                <div className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  inspectSubmission.code_verdict === 'Correct'
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                    : inspectSubmission.code_verdict === 'Partial'
+                    ? 'bg-amber-50 border-amber-300 text-amber-700'
+                    : 'bg-rose-50 border-rose-300 text-rose-700'
+                }`}>
+                  <div>
+                    <span className="font-bold uppercase tracking-wider mr-2">
+                      Auto-Detection: {inspectSubmission.code_verdict} ({inspectSubmission.suitability_score ?? 0}% Suitable)
+                    </span>
+                    <span className="text-slate-800">
+                      {inspectSubmission.validation_reason || ''}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Submitted Code Viewer in Monaco */}
+              <div className="space-y-1">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Submitted Solution Code:
+                </label>
+                <div className="h-64 rounded-xl overflow-hidden border border-slate-200 bg-white">
+                  <Editor
+                    height="100%"
+                    language={inspectSubmission.language.toLowerCase() === 'c++' ? 'cpp' : inspectSubmission.language.toLowerCase()}
+                    theme="light"
+                    value={inspectSubmission.code}
+                    options={{
+                      readOnly: true,
+                      minimap: { enabled: false },
+                      fontSize: 12,
+                      fontFamily: "'Fira Code', monospace"
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* Execution / Test Case Results */}
+              {inspectSubmission.execution_result && (
+                <div className="space-y-1">
+                  <label className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Execution Log / Test Case Results:
+                  </label>
+                  <pre className="bg-slate-50 border border-slate-200 p-3 rounded-xl text-xs font-mono text-emerald-700 whitespace-pre-wrap max-h-28 overflow-y-auto">
+                    {inspectSubmission.execution_result}
+                  </pre>
+                </div>
+              )}
+
+              {/* Evaluation Form */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-3 border-t border-slate-200">
+                <div>
+                  <label className="block text-xs font-bold text-slate-800 mb-1">
+                    Submission Marks (/{activeAssignment?.max_marks || 20}) *
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={activeAssignment?.max_marks || 20}
+                    step={0.5}
+                    value={marks}
+                    onChange={(e) => setMarks(Number(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900 font-mono font-bold text-sm focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-emerald-700 mb-1">
+                    Lab Journal Marks (0–{journalMaxMarks})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={journalMaxMarks}
+                    step={0.5}
+                    placeholder={`0–${journalMaxMarks}`}
+                    value={recordMarks}
+                    onChange={(e) => setRecordMarks(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-emerald-700 font-mono font-bold text-sm focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-800 mb-1">
+                    Faculty Feedback / Review Comments
+                  </label>
+                  <input
+                    type="text"
+                    value={feedback}
+                    onChange={(e) => setFeedback(e.target.value)}
+                    placeholder="e.g. Excellent algorithmic optimization, clean edge case handling."
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setInspectSubmission(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSubmitEvaluation}
+                disabled={isEvaluating}
+                className="flex items-center gap-2 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-emerald-600/30 transition cursor-pointer"
+              >
+                <Award className="w-4 h-4" />
+                <span>{isEvaluating ? 'Saving...' : 'Save & Publish Evaluation'}</span>
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+};

@@ -1,0 +1,982 @@
+import React, { useState } from 'react';
+import { 
+  User as UserIcon, 
+  GraduationCap, 
+  KeyRound, 
+  Mail, 
+  ShieldCheck, 
+  CheckCircle2, 
+  AlertCircle, 
+  Sparkles,
+  Layers,
+  ArrowRight,
+  UserPlus,
+  LogIn,
+  IdCard,
+  Building2,
+  Eye,
+  EyeOff,
+  X
+} from 'lucide-react';
+import { ALL_BRANCHES, ALL_SEMESTERS, ALL_BATCHES, Branch, User } from '../../types.ts';
+import { api } from '../../services/api.ts';
+import { ForgotPasswordModal } from './ForgotPasswordModal.tsx';
+
+interface AuthModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onAuthSuccess: (user: User) => void;
+}
+
+type AuthMode = 'student_login' | 'student_register' | 'faculty_login' | 'faculty_register';
+
+export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuccess }) => {
+  // Primary active mode
+  const [activeMode, setActiveMode] = useState<AuthMode>('student_login');
+
+  // Student Login Fields (Requirement 2)
+  const [studentUsn, setStudentUsn] = useState('1MS22IS025');
+  const [studentPassword, setStudentPassword] = useState('Student@123');
+  const [studentBranch, setStudentBranch] = useState<Branch>('ISE');
+  const [studentSemester, setStudentSemester] = useState<number>(5);
+  const [showStudentPassword, setShowStudentPassword] = useState(false);
+
+  // Faculty Login Fields
+  const [facultyId, setFacultyId] = useState('FAC-ISE-001');
+  const [facultyPassword, setFacultyPassword] = useState('Faculty@123');
+  const [showFacultyPassword, setShowFacultyPassword] = useState(false);
+
+  // Student Registration Fields (Full Name, USN, Email, Branch, Semester, Batch, Password, Confirm Password)
+  const [regFullName, setRegFullName] = useState('');
+  const [regUsn, setRegUsn] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regBranch, setRegBranch] = useState<Branch>('ISE');
+  const [regSemester, setRegSemester] = useState<number>(5);
+  const [regBatch, setRegBatch] = useState<string>('A');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
+
+  // Faculty Registration Fields
+  const [facFullName, setFacFullName] = useState('');
+  const [facId, setFacId] = useState('');
+  const [facEmail, setFacEmail] = useState('');
+  const [facDept, setFacDept] = useState<Branch>('ISE');
+  const [facPassword, setFacPassword] = useState('');
+  const [facConfirmPassword, setFacConfirmPassword] = useState('');
+
+  // Status & Feedback
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [authStatusText, setAuthStatusText] = useState<string>('');
+
+  // Forgot Password Modal
+  const [showForgotPassword, setShowForgotPassword] = useState<boolean>(false);
+
+  if (!isOpen) return null;
+
+  // Quick Demo Account Preloader (Autofills credentials for evaluators)
+  const handlePreloadDemo = (type: 'faculty' | 'devika' | 'kavana' | 'kanika' | 'chaitanya') => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (type === 'faculty') {
+      setActiveMode('faculty_login');
+      setFacultyId('FAC-ISE-001');
+      setFacultyPassword('Faculty@123');
+    } else {
+      setActiveMode('student_login');
+      setStudentPassword('Student@123');
+      setStudentBranch('ISE');
+      setStudentSemester(5);
+
+      if (type === 'kavana') setStudentUsn('1MS22IS025');
+      if (type === 'devika') setStudentUsn('1MS22IS018');
+      if (type === 'kanika') setStudentUsn('1MS22IS022');
+      if (type === 'chaitanya') setStudentUsn('1MS22IS015');
+    }
+  };
+
+  // -------------------------------------------------------------
+  // Student Login: Verify USN, Password, Branch, Semester
+  // -------------------------------------------------------------
+  const handleStudentLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsLoading(true);
+    setAuthStatusText('Verifying USN, password, branch, and semester...');
+
+    const cleanUsn = studentUsn.trim().toUpperCase();
+
+    if (!cleanUsn || !studentPassword) {
+      setErrorMsg('Please enter both your USN and password.');
+      setIsLoading(false);
+      setAuthStatusText('');
+      return;
+    }
+
+    try {
+      const res = await api.studentLogin({
+        usn: cleanUsn,
+        password: studentPassword,
+        branch: studentBranch,
+        semester: Number(studentSemester)
+      });
+
+      if (res.token) {
+        setSuccessMsg('Signed in successfully! Opening Student Portal...');
+        setTimeout(() => {
+          onAuthSuccess(res.user);
+          onClose();
+        }, 350);
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Credentials or branch/semester verification failed.');
+    } finally {
+      setIsLoading(false);
+      setAuthStatusText('');
+    }
+  };
+
+  // -------------------------------------------------------------
+  // Student Registration (USN, Password, Branch, Semester, Batch)
+  // -------------------------------------------------------------
+  const handleStudentRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const cleanUsn = regUsn.trim().toUpperCase();
+    const cleanEmail = (regEmail.trim() || `${cleanUsn.toLowerCase()}@smartlab.edu`);
+
+    if (!regFullName.trim() || !cleanUsn || !regPassword) {
+      setErrorMsg('Full Name, USN, Password, Branch, and Semester are required.');
+      return;
+    }
+
+    if (regPassword !== regConfirmPassword) {
+      setErrorMsg('Passwords do not match.');
+      return;
+    }
+
+    if (regPassword.length < 6) {
+      setErrorMsg('Password must be at least 6 characters long.');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await api.studentRegister({
+        fullName: regFullName.trim(),
+        usn: cleanUsn,
+        password: regPassword,
+        confirmPassword: regConfirmPassword,
+        email: cleanEmail,
+        branch: regBranch,
+        semester: regSemester,
+        batch: regBatch
+      });
+
+      setSuccessMsg(res.message || 'Student account registered successfully. You can now sign in.');
+
+      // Prefill login form with newly registered credentials and clear registration form
+      const registeredPassword = regPassword;
+      const registeredBranch = regBranch;
+      const registeredSemester = regSemester;
+      setRegFullName('');
+      setRegUsn('');
+      setRegEmail('');
+      setRegPassword('');
+      setRegConfirmPassword('');
+
+      setTimeout(() => {
+        setActiveMode('student_login');
+        setStudentUsn(cleanUsn);
+        setStudentPassword(registeredPassword);
+        setStudentBranch(registeredBranch);
+        setStudentSemester(registeredSemester);
+      }, 900);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Student registration failed.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // -------------------------------------------------------------
+  // Faculty Login Handler (Separate role-based authorization)
+  // -------------------------------------------------------------
+  const handleFacultyLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsLoading(true);
+
+    if (!facultyId.trim() || !facultyPassword) {
+      setErrorMsg('Please enter both Faculty ID / Email and password.');
+      setIsLoading(false);
+      return;
+    }
+
+    try {
+      const data = await api.facultyLogin({
+        identifier: facultyId.trim(),
+        password: facultyPassword
+      });
+
+      setSuccessMsg('Faculty authenticated successfully! Opening Faculty Monitoring Dashboard...');
+      setTimeout(() => {
+        onAuthSuccess(data.user);
+        onClose();
+      }, 500);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Faculty login credentials invalid.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // -------------------------------------------------------------
+  // Faculty Account Registration (One-Time Permanent Registration)
+  // -------------------------------------------------------------
+  const handleFacultyRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const cleanFacId = facId.trim().toUpperCase();
+    const cleanEmail = facEmail.trim().toLowerCase();
+
+    if (!facFullName.trim() || !cleanFacId || !cleanEmail || !facPassword) {
+      setErrorMsg('Faculty Name, Faculty ID, Email, Department, and Password are required.');
+      return;
+    }
+
+    if (facPassword !== facConfirmPassword) {
+      setErrorMsg('Passwords do not match.');
+      return;
+    }
+
+    if (facPassword.length < 6) {
+      setErrorMsg('Password must be at least 6 characters long.');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      await api.facultyRegister({
+        fullName: facFullName.trim(),
+        facultyId: cleanFacId,
+        email: cleanEmail,
+        department: facDept,
+        password: facPassword,
+        confirmPassword: facConfirmPassword,
+      });
+
+      const registeredFacultyId = cleanFacId;
+      const registeredPassword = facPassword;
+
+      setFacFullName('');
+      setFacId('');
+      setFacEmail('');
+      setFacPassword('');
+      setFacConfirmPassword('');
+
+      setSuccessMsg('Faculty account registered successfully. You can now sign in with your Faculty ID or Email.');
+      setActiveMode('faculty_login');
+      setFacultyId(registeredFacultyId);
+      setFacultyPassword(registeredPassword);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Faculty account registration failed.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-md">
+        <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+          
+          {/* Header */}
+          <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-cyan-500 flex items-center justify-center text-white shadow-md shadow-blue-500/20">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-900 tracking-wide">
+                  SmartLab Security Gateway
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Role-Based Access Control &amp; Credential Verification
+                </p>
+              </div>
+            </div>
+            <button 
+              onClick={onClose} 
+              className="text-slate-500 hover:text-slate-900 p-1 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          {/* Primary Role Tabs */}
+          <div className="grid grid-cols-2 bg-[#0b1f3a] border-b border-blue-900 text-xs font-bold p-1.5 gap-1.5">
+            <button
+              onClick={() => {
+                setActiveMode('student_login');
+                setErrorMsg(null);
+                setSuccessMsg(null);
+              }}
+              className={`py-2.5 px-3 rounded-xl text-center border transition cursor-pointer flex items-center justify-center gap-2 ${
+                activeMode === 'student_login' || activeMode === 'student_register'
+                  ? 'border-sky-300 text-black bg-sky-200 shadow-sm'
+                  : 'border-transparent text-blue-100 hover:text-white hover:bg-blue-900/80'
+              }`}
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Student Access</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setActiveMode('faculty_login');
+                setErrorMsg(null);
+                setSuccessMsg(null);
+              }}
+              className={`py-2.5 px-3 rounded-xl text-center border transition cursor-pointer flex items-center justify-center gap-2 ${
+                activeMode === 'faculty_login' || activeMode === 'faculty_register'
+                  ? 'border-sky-300 text-black bg-sky-200 shadow-sm'
+                  : 'border-transparent text-blue-100 hover:text-white hover:bg-blue-900/80'
+              }`}
+            >
+              <GraduationCap className="w-4 h-4" />
+              <span>Faculty Access</span>
+            </button>
+          </div>
+
+          {/* Quick Demo Preload Strip */}
+          <div className="bg-slate-50 px-4 py-2 border-b border-slate-200 text-[11px] flex flex-wrap items-center gap-2">
+            <span className="text-slate-500 font-semibold flex items-center gap-1">
+              <Sparkles className="w-3 h-3 text-amber-600" />
+              Quick Demo Autofill:
+            </span>
+            <button
+              onClick={() => handlePreloadDemo('kavana')}
+              className="px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-50 text-blue-700 border border-blue-300 cursor-pointer font-medium"
+            >
+              Kavana (1MS22IS025)
+            </button>
+            <button
+              onClick={() => handlePreloadDemo('devika')}
+              className="px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-50 text-blue-700 border border-blue-300 cursor-pointer font-medium"
+            >
+              Devika (1MS22IS018)
+            </button>
+            <button
+              onClick={() => handlePreloadDemo('kanika')}
+              className="px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-50 text-blue-700 border border-blue-300 cursor-pointer font-medium"
+            >
+              Kanika (1MS22IS022)
+            </button>
+            <button
+              onClick={() => handlePreloadDemo('chaitanya')}
+              className="px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-50 text-blue-700 border border-blue-300 cursor-pointer font-medium"
+            >
+              Chaitanya (1MS22IS015)
+            </button>
+            <button
+              onClick={() => handlePreloadDemo('faculty')}
+              className="px-2 py-0.5 rounded bg-pink-50 hover:bg-pink-100 text-pink-800 border border-pink-300 cursor-pointer font-medium"
+            >
+              Dr. Bhavesh S S (Faculty)
+            </button>
+          </div>
+
+          {/* Content Area */}
+          <div className="p-6 overflow-y-auto space-y-4 flex-1">
+            
+            {/* Alerts */}
+            {errorMsg && (
+              <div className="flex items-start gap-2 p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            {successMsg && (
+              <div className="flex items-start gap-2 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-700">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                <span>{successMsg}</span>
+              </div>
+            )}
+
+            {authStatusText && (
+              <div className="flex items-center gap-2 p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-700 animate-pulse">
+                <div className="w-3 h-3 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
+                <span>{authStatusText}</span>
+              </div>
+            )}
+
+            {/* ------------------------------------------------------------- */}
+            {/* 1. STUDENT LOGIN TAB */}
+            {/* ------------------------------------------------------------- */}
+            {activeMode === 'student_login' && (
+              <form onSubmit={handleStudentLogin} className="space-y-4">
+                <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 text-xs text-blue-700 flex items-center gap-2">
+                  <LogIn className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>
+                    <strong>Student Portal Sign In:</strong> Enter your registered USN, password, branch, and semester to access your laboratory workspace.
+                  </span>
+                </div>
+
+                {/* USN Field */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    USN / University Seat Number <span className="text-rose-600">*</span>
+                  </label>
+                  <div className="relative">
+                    <IdCard className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      required
+                      value={studentUsn}
+                      onChange={(e) => setStudentUsn(e.target.value)}
+                      placeholder="e.g. 1MS22IS025"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 font-mono uppercase"
+                    />
+                  </div>
+                </div>
+
+                {/* Password Field */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Password <span className="text-rose-600">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowForgotPassword(true)}
+                      className="text-xs text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                    >
+                      Forgot Password?
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type={showStudentPassword ? 'text' : 'password'}
+                      required
+                      value={studentPassword}
+                      onChange={(e) => setStudentPassword(e.target.value)}
+                      placeholder="Enter student password"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-10 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowStudentPassword(!showStudentPassword)}
+                      className="absolute right-3 top-3 text-slate-500 hover:text-slate-700 cursor-pointer"
+                    >
+                      {showStudentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Branch Dropdown & Semester Dropdown */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Branch / Department <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <Building2 className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <select
+                        value={studentBranch}
+                        onChange={(e) => setStudentBranch(e.target.value as Branch)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer"
+                      >
+                        {ALL_BRANCHES.map((b) => (
+                          <option key={b.id} value={b.id}>{b.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Semester <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <Layers className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <select
+                        value={studentSemester}
+                        onChange={(e) => setStudentSemester(Number(e.target.value))}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer"
+                      >
+                        {ALL_SEMESTERS.map((s) => (
+                          <option key={s} value={s}>Semester {s}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Primary Submit Button */}
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full mt-2 flex items-center justify-center gap-2 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-xs tracking-wider transition cursor-pointer shadow-lg shadow-blue-600/30"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>Sign In to Student Portal</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+
+                {/* Bottom Switcher */}
+                <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+                  <span>First time registering?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveMode('student_register');
+                      setErrorMsg(null);
+                      setSuccessMsg(null);
+                    }}
+                    className="text-blue-600 hover:text-blue-700 font-semibold cursor-pointer"
+                  >
+                    Register New Student
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* ------------------------------------------------------------- */}
+            {/* 2. STUDENT REGISTRATION TAB */}
+            {/* ------------------------------------------------------------- */}
+            {activeMode === 'student_register' && (
+              <form onSubmit={handleStudentRegister} className="space-y-3.5">
+                <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 text-xs text-blue-700 flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>
+                    <strong>First-Time Registration:</strong> Fill in your details, USN, branch, semester, batch, and password to create your student account.
+                  </span>
+                </div>
+
+                {/* Full Name */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Full Name <span className="text-rose-600">*</span>
+                  </label>
+                  <div className="relative">
+                    <UserIcon className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      required
+                      value={regFullName}
+                      onChange={(e) => setRegFullName(e.target.value)}
+                      placeholder="e.g. Kavana N P"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+
+                {/* USN */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    USN (Unique Student Seat Number) <span className="text-rose-600">*</span>
+                  </label>
+                  <div className="relative">
+                    <IdCard className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      required
+                      value={regUsn}
+                      onChange={(e) => {
+                        const val = e.target.value.toUpperCase();
+                        setRegUsn(val);
+                        if (!regEmail || regEmail === `${regUsn.toLowerCase()}@smartlab.edu`) {
+                          setRegEmail(`${val.toLowerCase()}@smartlab.edu`);
+                        }
+                      }}
+                      placeholder="e.g. 1MS22IS025"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 font-mono uppercase"
+                    />
+                  </div>
+                </div>
+
+                {/* Email Address */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Email Address <span className="text-rose-600">*</span>
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type="email"
+                      required
+                      value={regEmail}
+                      onChange={(e) => setRegEmail(e.target.value)}
+                      placeholder="e.g. kavana@smartlab.edu"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Branch, Semester & Batch */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Branch / Department <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <Building2 className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <select
+                        value={regBranch}
+                        onChange={(e) => setRegBranch(e.target.value as Branch)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer"
+                      >
+                        {ALL_BRANCHES.map((b) => (
+                          <option key={b.id} value={b.id}>{b.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Semester <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <Layers className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <select
+                        value={regSemester}
+                        onChange={(e) => setRegSemester(Number(e.target.value))}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer"
+                      >
+                        {ALL_SEMESTERS.map((s) => (
+                          <option key={s} value={s}>Semester {s}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Batch <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <Layers className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <select
+                        value={regBatch}
+                        onChange={(e) => setRegBatch(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer"
+                      >
+                        {ALL_BATCHES.map((batchOption) => (
+                          <option key={batchOption} value={batchOption}>
+                            Batch {batchOption}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Password & Confirm Password */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Password <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <input
+                        type="password"
+                        required
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder="Min 6 characters"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Confirm Password <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <input
+                        type="password"
+                        required
+                        value={regConfirmPassword}
+                        onChange={(e) => setRegConfirmPassword(e.target.value)}
+                        placeholder="Repeat password"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Complete Registration Button */}
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs tracking-wider transition cursor-pointer shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Complete Student Registration</span>
+                </button>
+
+                <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+                  <span>Already have an account?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveMode('student_login');
+                      setErrorMsg(null);
+                      setSuccessMsg(null);
+                    }}
+                    className="text-blue-600 hover:text-blue-700 font-semibold cursor-pointer"
+                  >
+                    Back to Student Login
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* ------------------------------------------------------------- */}
+            {/* 3. FACULTY LOGIN TAB */}
+            {/* ------------------------------------------------------------- */}
+            {activeMode === 'faculty_login' && (
+              <form onSubmit={handleFacultyLogin} className="space-y-4">
+                <div className="bg-pink-50 border border-pink-200 rounded-xl p-3 text-xs text-pink-800 flex items-center gap-2">
+                  <GraduationCap className="w-4 h-4 text-pink-500 shrink-0" />
+                  <span>
+                    <strong>Faculty Portal Authentication:</strong> Restricted to authorized engineering professors, lab instructors, and departmental examiners.
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Faculty ID or Email <span className="text-rose-600">*</span>
+                  </label>
+                  <div className="relative">
+                    <UserIcon className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      required
+                      value={facultyId}
+                      onChange={(e) => setFacultyId(e.target.value)}
+                      placeholder="e.g. FAC-ISE-001 or dr.bhavesh@smartlab.edu"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-pink-400"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Password <span className="text-rose-600">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowForgotPassword(true)}
+                      className="text-xs text-pink-600 hover:text-pink-700 hover:underline cursor-pointer"
+                    >
+                      Forgot Password?
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type={showFacultyPassword ? 'text' : 'password'}
+                      required
+                      value={facultyPassword}
+                      onChange={(e) => setFacultyPassword(e.target.value)}
+                      placeholder="Enter faculty password"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-10 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-pink-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowFacultyPassword(!showFacultyPassword)}
+                      className="absolute right-3 top-3 text-slate-500 hover:text-slate-700 cursor-pointer"
+                    >
+                      {showFacultyPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full mt-2 flex items-center justify-center gap-2 py-3.5 rounded-xl bg-pink-100 hover:bg-pink-200 disabled:opacity-50 text-pink-900 border border-pink-300 font-bold text-xs tracking-wider transition cursor-pointer shadow-sm shadow-pink-200/50"
+                >
+                  <GraduationCap className="w-4 h-4" />
+                  <span>Authenticate Faculty Credentials</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+
+                <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+                  <span>New faculty member?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveMode('faculty_register');
+                      setErrorMsg(null);
+                      setSuccessMsg(null);
+                    }}
+                    className="text-pink-600 hover:text-pink-700 font-semibold cursor-pointer"
+                  >
+                    Register Faculty Account
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* ------------------------------------------------------------- */}
+            {/* 4. FACULTY REGISTRATION */}
+            {/* ------------------------------------------------------------- */}
+            {activeMode === 'faculty_register' && (
+              <form onSubmit={handleFacultyRegister} className="space-y-3.5">
+                <div className="bg-pink-50 border border-pink-200 rounded-xl p-3 text-xs text-pink-800 flex items-center gap-2">
+                  <GraduationCap className="w-4 h-4 text-pink-500 shrink-0" />
+                  <span>
+                    <strong>Faculty Account Registration:</strong> Register once with your Faculty ID, official email, department, and password.
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Faculty Full Name <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={facFullName}
+                      onChange={(e) => setFacFullName(e.target.value)}
+                      placeholder="e.g. Dr. Rajesh Kumar"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-pink-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Faculty ID <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={facId}
+                      onChange={(e) => setFacId(e.target.value)}
+                      placeholder="e.g. FAC-CSE-002"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-pink-400 uppercase"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Email Address <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={facEmail}
+                      onChange={(e) => setFacEmail(e.target.value)}
+                      placeholder="e.g. rajesh@smartlab.edu"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-pink-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Department <span className="text-rose-600">*</span>
+                    </label>
+                    <select
+                      value={facDept}
+                      onChange={(e) => setFacDept(e.target.value as Branch)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-pink-400 cursor-pointer"
+                    >
+                      {ALL_BRANCHES.map((b) => (
+                        <option key={b.id} value={b.id}>{b.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Password <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={facPassword}
+                      onChange={(e) => setFacPassword(e.target.value)}
+                      placeholder="Min 6 characters"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-pink-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Confirm Password <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={facConfirmPassword}
+                      onChange={(e) => setFacConfirmPassword(e.target.value)}
+                      placeholder="Repeat password"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-pink-400"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full py-3.5 rounded-xl bg-pink-100 hover:bg-pink-200 disabled:opacity-50 text-pink-900 border border-pink-300 font-bold text-xs tracking-wider transition cursor-pointer shadow-sm shadow-pink-200/50 flex items-center justify-center gap-2"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Register Faculty Account</span>
+                </button>
+
+                <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+                  <span>Already registered?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveMode('faculty_login');
+                      setErrorMsg(null);
+                      setSuccessMsg(null);
+                    }}
+                    className="text-pink-600 hover:text-pink-700 font-semibold cursor-pointer"
+                  >
+                    Back to Faculty Login
+                  </button>
+                </div>
+              </form>
+            )}
+
+          </div>
+
+        </div>
+      </div>
+
+      {/* Forgot Password Modal */}
+      {showForgotPassword && (
+        <ForgotPasswordModal
+          isOpen={showForgotPassword}
+          onClose={() => setShowForgotPassword(false)}
+        />
+      )}
+    </>
+  );
+};
